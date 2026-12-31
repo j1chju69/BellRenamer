@@ -3,6 +3,18 @@
 Windows multi-feature batch file renamer built with **Rust** (`eframe` / `egui` 0.29).  
 여러 개의 파일을 드래그 앤 드롭하거나 선택하여 파일 이름의 위치·내용·번호·경로·확장자를 원하는 방식으로 한 번에 변경할 수 있는 데스크톱 앱입니다.
 
+## 다운로드 (Download)
+
+최신 Windows x64 실행 파일(`BellRenamer.exe`)은 [GitHub Releases](https://github.com/j1chju69/BellRenamer/releases/latest)에서 바로 내려받아 실행할 수 있습니다.
+
+## 미리보기 (Screenshots)
+
+### 라이트 모드 (Light Mode)
+![BellRenamer Light Mode](docs/preview_light.png)
+
+### 다크 모드 (Dark Mode)
+![BellRenamer Dark Mode](docs/preview_dark.png)
+
 ## 주요 기능 (Features)
 
 - **파일 추가 및 드래그 앤 드롭**: 파일 선택 창, 드래그 앤 드롭, 클립보드/문서파일 불러오기 및 내보내기
