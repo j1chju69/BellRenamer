@@ -15,9 +15,12 @@ Windows multi-feature batch file renamer built with **Rust** (`eframe` / `egui` 
 ### 다크 모드 (Dark Mode)
 ![BellRenamer Dark Mode](docs/preview_dark.png)
 
+### 폴더 드래그 앤 드롭 선택 모달 (Folder Drop Choice)
+![BellRenamer Folder Drop Modal](docs/folder_drop_dialog_light.png)
+
 ## 주요 기능 (Features)
 
-- **파일 추가 및 드래그 앤 드롭**: 파일 선택 창, 드래그 앤 드롭, 클립보드/문서파일 불러오기 및 내보내기
+- **파일/폴더 추가 및 드래그 앤 드롭**: 파일·폴더 선택 창, 드래그 앤 드롭(폴더 다중 드롭 시 **폴더 이름 변경(`Y`) / 폴더 내 파일 추가(`N`)** 선택 모달 및 하위 폴더 포함 옵션 제공), 클립보드/문서파일 불러오기 및 내보내기
 - **문자열 편집**: 문자열 바꾸기, 문자열 이동, 앞이름/뒷이름 붙이기, 지정 위치에 삽입
 - **삭제 기능**: 이름 지우기(확장자 유지), 위치/구간 지우기, 괄호 등 묶인곳 지우기
 - **숫자 · 번호**: 숫자만 남기기, 자리수 맞추기(0 채움), 순차 번호 붙이기
@@ -44,4 +47,4 @@ cargo build --release
 
 ## Credit
 
-**Produced by Chun Jong-Un** (v0.4.1)
+**Produced by Chun Jong-Un** (v0.4.2)

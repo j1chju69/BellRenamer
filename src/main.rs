@@ -36,8 +36,15 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             theme::setup_fonts(&cc.egui_ctx);
-            let app = BellRenamerApp::default();
+            let mut app = BellRenamerApp::default();
             theme::apply_theme(&cc.egui_ctx, app.dark_mode);
+            let cli_paths: Vec<PathBuf> = std::env::args_os()
+                .skip(1)
+                .map(PathBuf::from)
+                .collect();
+            if !cli_paths.is_empty() {
+                app.handle_incoming_paths(cli_paths);
+            }
             Ok(Box::new(app))
         }),
     )
@@ -82,21 +89,26 @@ struct FileItem {
     orig_name: String,
     new_dir: PathBuf,
     new_name: String,
+    is_dir: bool,
     file_size: u64,
     modified_str: String,
     created_str: String,
 }
 
 impl FileItem {
-    fn from_path(path: PathBuf) -> Option<Self> {
-        if !path.is_file() {
+    fn from_path(path: PathBuf, allow_dir: bool) -> Option<Self> {
+        let is_dir = path.is_dir();
+        if is_dir && !allow_dir {
+            return None;
+        }
+        if !is_dir && !path.is_file() {
             return None;
         }
         let orig_name = path.file_name()?.to_str()?.to_string();
         let orig_dir = path.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
         let (file_size, modified_str, created_str) = match fs::metadata(&path) {
             Ok(meta) => (
-                meta.len(),
+                if is_dir { 0 } else { meta.len() },
                 format_system_time(meta.modified()),
                 format_system_time(meta.created()),
             ),
@@ -108,10 +120,19 @@ impl FileItem {
             new_name: orig_name.clone(),
             orig_dir,
             orig_name,
+            is_dir,
             file_size,
             modified_str,
             created_str,
         })
+    }
+
+    fn split_name(&self) -> (&str, &str) {
+        if self.is_dir {
+            (self.new_name.as_str(), "")
+        } else {
+            split_stem_ext(&self.new_name)
+        }
     }
 
     fn orig_full_path(&self) -> PathBuf {
@@ -160,6 +181,7 @@ enum ActiveDialog {
     AddExt,
     ChangeExt,
     DirectEdit,
+    FolderDropChoice,
     About,
 }
 
@@ -260,6 +282,10 @@ struct BellRenamerApp {
     // 직접 바꾸기
     direct_edit_text: String,
 
+    // 폴더 드래그 앤 드롭 선택 상태
+    pending_dropped_dirs: Vec<PathBuf>,
+    include_subfolders: bool,
+
     // 앱 아이콘 텍스처 캐시
     app_icon_tex: Option<egui::TextureHandle>,
 }
@@ -314,6 +340,8 @@ impl Default for BellRenamerApp {
             folder_sep: "_".to_string(),
             ext_input: String::new(),
             direct_edit_text: String::new(),
+            pending_dropped_dirs: Vec::new(),
+            include_subfolders: true,
             app_icon_tex: None,
         }
     }
@@ -427,6 +455,21 @@ fn remove_enclosed_str(s: &str, start_delim: &str, end_delim: &str, all: bool) -
     current
 }
 
+fn collect_files_in_dir(dir: &Path, recursive: bool, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    entries.sort();
+    for path in entries {
+        if path.is_file() {
+            out.push(path);
+        } else if recursive && path.is_dir() {
+            collect_files_in_dir(&path, true, out);
+        }
+    }
+}
+
 impl BellRenamerApp {
     fn active_columns(&self) -> Vec<TableCol> {
         let mut cols = vec![TableCol::OrigName, TableCol::NewName, TableCol::FilePath];
@@ -442,25 +485,91 @@ impl BellRenamerApp {
         cols
     }
 
-    fn add_paths(&mut self, paths: Vec<PathBuf>) {
+    fn add_paths(&mut self, paths: Vec<PathBuf>, allow_dir: bool) -> usize {
         let mut added = 0;
         for p in paths {
             let exists = self.items.iter().any(|it| it.orig_full_path() == p);
             if !exists {
-                if let Some(item) = FileItem::from_path(p) {
+                if let Some(item) = FileItem::from_path(p, allow_dir) {
                     self.items.push(item);
                     added += 1;
                 }
             }
         }
-        if added > 0 {
-            self.status_msg = format!("{}개 파일 추가됨 (총 {}개)", added, self.items.len());
+        added
+    }
+
+    fn handle_incoming_paths(&mut self, paths: Vec<PathBuf>) {
+        let mut files = Vec::new();
+        let mut dirs = Vec::new();
+        for p in paths {
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.is_file() {
+                files.push(p);
+            }
         }
+
+        if !files.is_empty() {
+            let added = self.add_paths(files, false);
+            if added > 0 {
+                self.status_msg = format!("{}개 파일 추가됨 (총 {}개)", added, self.items.len());
+            }
+        }
+
+        if !dirs.is_empty() {
+            for d in dirs {
+                if !self.pending_dropped_dirs.contains(&d) {
+                    self.pending_dropped_dirs.push(d);
+                }
+            }
+            if !self.pending_dropped_dirs.is_empty() {
+                self.dialog = ActiveDialog::FolderDropChoice;
+            }
+        }
+    }
+
+    fn exec_folder_drop_as_dirs(&mut self) {
+        let dirs = std::mem::take(&mut self.pending_dropped_dirs);
+        let added = self.add_paths(dirs, true);
+        if added > 0 {
+            self.status_msg = format!("{}개 폴더 추가됨 (총 {}개)", added, self.items.len());
+        } else {
+            self.status_msg = "추가할 새 폴더가 없습니다.".to_string();
+        }
+        self.dialog = ActiveDialog::None;
+    }
+
+    fn exec_folder_drop_as_files(&mut self) {
+        let dirs = std::mem::take(&mut self.pending_dropped_dirs);
+        let recursive = self.include_subfolders;
+        let mut files = Vec::new();
+        for d in &dirs {
+            collect_files_in_dir(d, recursive, &mut files);
+        }
+        let added = self.add_paths(files, false);
+        if added > 0 {
+            self.status_msg = format!(
+                "{}개 폴더에서 {}개 파일 추가됨 (총 {}개)",
+                dirs.len(),
+                added,
+                self.items.len()
+            );
+        } else {
+            self.status_msg = format!("선택한 {}개 폴더에 추가할 파일이 없습니다.", dirs.len());
+        }
+        self.dialog = ActiveDialog::None;
     }
 
     fn open_add_files_dialog(&mut self) {
         if let Some(paths) = rfd::FileDialog::new().pick_files() {
-            self.add_paths(paths);
+            self.handle_incoming_paths(paths);
+        }
+    }
+
+    fn open_add_folders_dialog(&mut self) {
+        if let Some(dirs) = rfd::FileDialog::new().pick_folders() {
+            self.handle_incoming_paths(dirs);
         }
     }
 
@@ -520,13 +629,23 @@ impl BellRenamerApp {
     }
 
     fn apply_actual_rename(&mut self) {
+        // 중첩 경로가 있을 때 하위 항목이 상위 폴더보다 먼저 변경되도록 경로 깊이 내림차순으로 정렬
+        let mut order: Vec<usize> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.is_changed())
+            .map(|(idx, _)| idx)
+            .collect();
+        order.sort_by_key(|&idx| {
+            std::cmp::Reverse(self.items[idx].orig_full_path().components().count())
+        });
+
         let mut success = 0;
         let mut failed = 0;
 
-        for item in &mut self.items {
-            if !item.is_changed() {
-                continue;
-            }
+        for idx in order {
+            let item = &mut self.items[idx];
             let old_path = item.orig_full_path();
             let new_path = item.new_full_path();
 
@@ -549,7 +668,7 @@ impl BellRenamerApp {
         }
 
         self.status_msg = if failed == 0 {
-            format!("변경 적용 완료: {}개 파일 변경됨", success)
+            format!("변경 적용 완료: {}개 항목 변경됨", success)
         } else {
             format!(
                 "변경 적용 완료: {}개 성공, {}개 실패 (중복 이름 또는 권한 오류)",
@@ -653,10 +772,10 @@ impl BellRenamerApp {
                 let valid_paths: Vec<PathBuf> = text
                     .lines()
                     .map(|l| PathBuf::from(l.trim().trim_matches('"')))
-                    .filter(|p| p.is_file())
+                    .filter(|p| p.is_file() || p.is_dir())
                     .collect();
                 if !valid_paths.is_empty() {
-                    self.add_paths(valid_paths);
+                    self.handle_incoming_paths(valid_paths);
                     return;
                 }
             }
@@ -670,9 +789,9 @@ impl BellRenamerApp {
                 let valid_paths: Vec<PathBuf> = text
                     .lines()
                     .map(|l| PathBuf::from(l.trim().trim_matches('"')))
-                    .filter(|p| p.is_file())
+                    .filter(|p| p.is_file() || p.is_dir())
                     .collect();
-                self.add_paths(valid_paths);
+                self.handle_incoming_paths(valid_paths);
             }
         }
     }
@@ -680,23 +799,26 @@ impl BellRenamerApp {
     // 즉시 실행 기능들
     fn op_clear_names(&mut self) {
         for item in &mut self.items {
-            let (_, ext) = split_stem_ext(&item.new_name);
+            let (_, ext) = item.split_name();
             item.new_name = ext.to_string();
         }
-        self.status_msg = "모든 파일의 이름(확장자 제외)을 지웠습니다.".to_string();
+        self.status_msg = "모든 항목의 이름(파일은 확장자 제외)을 지웠습니다.".to_string();
     }
 
     fn op_keep_numbers_only(&mut self) {
         for item in &mut self.items {
-            let (stem, ext) = split_stem_ext(&item.new_name);
+            let (stem, ext) = item.split_name();
             let digits: String = stem.chars().filter(|c| c.is_ascii_digit()).collect();
             item.new_name = format!("{}{}", digits, ext);
         }
-        self.status_msg = "파일명에서 숫자만 남겼습니다.".to_string();
+        self.status_msg = "이름에서 숫자만 남겼습니다.".to_string();
     }
 
     fn op_remove_extension(&mut self) {
         for item in &mut self.items {
+            if item.is_dir {
+                continue;
+            }
             let (stem, _) = split_stem_ext(&item.new_name);
             item.new_name = stem.to_string();
         }
@@ -708,7 +830,7 @@ impl BellRenamerApp {
             for item in &mut self.items {
                 item.new_dir = dir.clone();
             }
-            self.status_msg = format!("모든 파일의 경로를 통일했습니다: {}", dir.display());
+            self.status_msg = format!("모든 항목의 경로를 통일했습니다: {}", dir.display());
         }
     }
 
@@ -719,7 +841,7 @@ impl BellRenamerApp {
         }
         for item in &mut self.items {
             if self.preserve_ext {
-                let (stem, ext) = split_stem_ext(&item.new_name);
+                let (stem, ext) = item.split_name();
                 let new_stem = if self.replace_all {
                     stem.replace(&self.find_text, &self.replace_text)
                 } else {
@@ -743,7 +865,7 @@ impl BellRenamerApp {
         }
         for item in &mut self.items {
             let (stem, ext) = if self.preserve_ext {
-                split_stem_ext(&item.new_name)
+                item.split_name()
             } else {
                 (item.new_name.as_str(), "")
             };
@@ -780,7 +902,7 @@ impl BellRenamerApp {
             return;
         }
         for item in &mut self.items {
-            let (stem, ext) = split_stem_ext(&item.new_name);
+            let (stem, ext) = item.split_name();
             item.new_name = format!("{}{}{}", stem, self.affix_text, ext);
         }
         self.status_msg = "뒷이름 붙이기를 적용했습니다.".to_string();
@@ -792,7 +914,7 @@ impl BellRenamerApp {
         }
         for item in &mut self.items {
             let (stem, ext) = if self.preserve_ext {
-                split_stem_ext(&item.new_name)
+                item.split_name()
             } else {
                 (item.new_name.as_str(), "")
             };
@@ -813,7 +935,7 @@ impl BellRenamerApp {
         let start_zero = self.del_start.saturating_sub(1);
         for item in &mut self.items {
             let (stem, ext) = if self.preserve_ext {
-                split_stem_ext(&item.new_name)
+                item.split_name()
             } else {
                 (item.new_name.as_str(), "")
             };
@@ -842,7 +964,7 @@ impl BellRenamerApp {
             return;
         }
         for item in &mut self.items {
-            let (stem, ext) = split_stem_ext(&item.new_name);
+            let (stem, ext) = item.split_name();
             let new_stem =
                 remove_enclosed_str(stem, &self.enclose_start, &self.enclose_end, self.enclose_all);
             item.new_name = format!("{}{}", new_stem, ext);
@@ -852,7 +974,7 @@ impl BellRenamerApp {
 
     fn exec_pad_digits(&mut self) {
         for item in &mut self.items {
-            let (stem, ext) = split_stem_ext(&item.new_name);
+            let (stem, ext) = item.split_name();
             let new_stem = pad_numbers_in_str(stem, self.pad_digits, self.pad_target);
             item.new_name = format!("{}{}", new_stem, ext);
         }
@@ -862,7 +984,7 @@ impl BellRenamerApp {
     fn exec_numbering(&mut self) {
         for (i, item) in self.items.iter_mut().enumerate() {
             let (stem, ext) = if self.preserve_ext {
-                split_stem_ext(&item.new_name)
+                item.split_name()
             } else {
                 (item.new_name.as_str(), "")
             };
@@ -898,7 +1020,7 @@ impl BellRenamerApp {
             if folder_name.is_empty() {
                 continue;
             }
-            let (stem, ext) = split_stem_ext(&item.new_name);
+            let (stem, ext) = item.split_name();
             item.new_name = if front {
                 format!("{}{}{}{}", folder_name, self.folder_sep, stem, ext)
             } else {
@@ -906,9 +1028,9 @@ impl BellRenamerApp {
             };
         }
         self.status_msg = if front {
-            "경로명을 파일 이름 앞에 붙였습니다.".to_string()
+            "경로명을 이름 앞에 붙였습니다.".to_string()
         } else {
-            "경로명을 파일 이름 뒤에 붙였습니다.".to_string()
+            "경로명을 이름 뒤에 붙였습니다.".to_string()
         };
     }
 
@@ -918,6 +1040,9 @@ impl BellRenamerApp {
             return;
         }
         for item in &mut self.items {
+            if item.is_dir {
+                continue;
+            }
             item.new_name = format!("{}.{}", item.new_name, clean);
         }
         self.status_msg = format!("확장자(.{})를 추가했습니다.", clean);
@@ -929,6 +1054,9 @@ impl BellRenamerApp {
             return;
         }
         for item in &mut self.items {
+            if item.is_dir {
+                continue;
+            }
             let (stem, _) = split_stem_ext(&item.new_name);
             item.new_name = format!("{}.{}", stem, clean);
         }
@@ -1263,6 +1391,107 @@ impl BellRenamerApp {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn render_choice_card(
+        ui: &mut egui::Ui,
+        title: &str,
+        subtitle: &str,
+        icon: IconKind,
+        tone: ButtonTone,
+        dark_mode: bool,
+        size: egui::Vec2,
+    ) -> egui::Response {
+        let pal = tone.palette(dark_mode);
+        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+
+        if ui.is_rect_visible(rect) {
+            let is_pressed = resp.is_pointer_button_down_on();
+            let is_hovered = resp.hovered();
+            let fill = if is_pressed {
+                pal.bg_active
+            } else if is_hovered {
+                pal.bg_hover
+            } else {
+                pal.bg
+            };
+            let border_color = if is_hovered || is_pressed {
+                pal.border_hover
+            } else {
+                pal.border
+            };
+            let border_w = if is_hovered || is_pressed {
+                1.8_f32
+            } else {
+                1.2_f32
+            };
+            let rounding = egui::Rounding::same(10.0);
+
+            if !is_pressed {
+                let shadow_col = egui::Color32::from_rgba_unmultiplied(
+                    0,
+                    0,
+                    0,
+                    if dark_mode { 65 } else { 20 },
+                );
+                ui.painter()
+                    .rect_filled(rect.translate(egui::vec2(0.0, 1.5)), rounding, shadow_col);
+            }
+
+            ui.painter().rect(
+                rect,
+                rounding,
+                fill,
+                egui::Stroke::new(border_w, border_color),
+            );
+
+            let title_galley = ui
+                .painter()
+                .layout_no_wrap(title.to_owned(), theme::font_bold(13.5), pal.text);
+            let sub_color = if dark_mode {
+                egui::Color32::from_rgb(186, 198, 220)
+            } else {
+                egui::Color32::from_rgb(71, 85, 105)
+            };
+            let sub_galley = ui
+                .painter()
+                .layout_no_wrap(subtitle.to_owned(), theme::font_regular(11.0), sub_color);
+
+            let icon_size = 16.0;
+            let gap = 6.0;
+            let top_w = icon_size + gap + title_galley.size().x;
+            let top_start_x = rect.center().x - top_w * 0.5;
+            let top_cy = rect.center().y - 10.0;
+
+            let icon_rect = egui::Rect::from_center_size(
+                egui::pos2(top_start_x + icon_size * 0.5, top_cy),
+                egui::vec2(icon_size, icon_size),
+            );
+            icons::paint_icon(ui.painter(), icon_rect, icon, pal.icon);
+
+            ui.painter().galley(
+                egui::pos2(
+                    top_start_x + icon_size + gap,
+                    top_cy - title_galley.size().y * 0.5,
+                ),
+                title_galley,
+                pal.text,
+            );
+
+            let sub_cy = rect.center().y + 12.0;
+            ui.painter().galley(
+                egui::pos2(
+                    rect.center().x - sub_galley.size().x * 0.5,
+                    sub_cy - sub_galley.size().y * 0.5,
+                ),
+                sub_galley,
+                sub_color,
+            );
+        }
+
+        resp
+    }
+
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         if ctx.wants_keyboard_input() {
             return;
@@ -1291,10 +1520,30 @@ impl BellRenamerApp {
             });
 
         if esc {
-            if self.dialog != ActiveDialog::None {
+            if self.dialog == ActiveDialog::FolderDropChoice {
+                self.pending_dropped_dirs.clear();
+                self.dialog = ActiveDialog::None;
+                self.status_msg = "폴더 추가를 취소했습니다.".to_string();
+            } else if self.dialog != ActiveDialog::None {
                 self.dialog = ActiveDialog::None;
             } else {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            return;
+        }
+
+        if self.dialog == ActiveDialog::FolderDropChoice {
+            let (y_key, n_key) = ctx.input(|i| {
+                let m = i.modifiers;
+                (
+                    !m.ctrl && !m.alt && i.key_pressed(egui::Key::Y),
+                    !m.ctrl && !m.alt && i.key_pressed(egui::Key::N),
+                )
+            });
+            if y_key {
+                self.exec_folder_drop_as_dirs();
+            } else if n_key {
+                self.exec_folder_drop_as_files();
             }
             return;
         }
@@ -1517,14 +1766,14 @@ impl BellRenamerApp {
                                     ui.painter().text(
                                         egui::pos2(center.x, card_rect.top() + 108.0),
                                         egui::Align2::CENTER_CENTER,
-                                        "여기에 파일을 드래그 앤 드롭하세요",
+                                        "여기에 파일이나 폴더를 드래그 앤 드롭하세요",
                                         theme::font_bold(15.0),
                                         palette.header_text,
                                     );
                                     ui.painter().text(
                                         egui::pos2(center.x, card_rect.top() + 132.0),
                                         egui::Align2::CENTER_CENTER,
-                                        "여러 파일을 한 번에 추가해 이름을 일괄 변경할 수 있습니다",
+                                        "여러 파일 또는 폴더를 한 번에 추가해 이름을 일괄 변경할 수 있습니다",
                                         theme::font_regular(12.0),
                                         palette.text_muted,
                                     );
@@ -1607,9 +1856,27 @@ impl BellRenamerApp {
 
                                         match col {
                                             TableCol::OrigName => {
+                                                let icon_rect = egui::Rect::from_center_size(
+                                                    egui::pos2(
+                                                        cell_rect.left() + 17.0,
+                                                        cell_rect.center().y,
+                                                    ),
+                                                    egui::vec2(14.0, 14.0),
+                                                );
+                                                let (icon_kind, icon_color) = if item.is_dir {
+                                                    (IconKind::Folder, palette.folder_icon)
+                                                } else {
+                                                    (IconKind::FileDoc, palette.file_icon)
+                                                };
+                                                icons::paint_icon(
+                                                    &ui.painter().with_clip_rect(clip),
+                                                    icon_rect,
+                                                    icon_kind,
+                                                    icon_color,
+                                                );
                                                 ui.painter().with_clip_rect(clip).text(
                                                     egui::pos2(
-                                                        cell_rect.left() + 10.0,
+                                                        cell_rect.left() + 30.0,
                                                         cell_rect.center().y,
                                                     ),
                                                     egui::Align2::LEFT_CENTER,
@@ -1675,15 +1942,23 @@ impl BellRenamerApp {
                                                 );
                                             }
                                             TableCol::FileSize => {
+                                                let (size_text, size_color) = if item.is_dir {
+                                                    ("<폴더>".to_string(), palette.folder_icon)
+                                                } else {
+                                                    (
+                                                        format_size(item.file_size),
+                                                        palette.text_normal,
+                                                    )
+                                                };
                                                 ui.painter().with_clip_rect(clip).text(
                                                     egui::pos2(
                                                         cell_rect.right() - 10.0,
                                                         cell_rect.center().y,
                                                     ),
                                                     egui::Align2::RIGHT_CENTER,
-                                                    format_size(item.file_size),
+                                                    size_text,
                                                     cell_font.clone(),
-                                                    palette.text_normal,
+                                                    size_color,
                                                 );
                                             }
                                             TableCol::Modified => {
@@ -1773,7 +2048,7 @@ impl BellRenamerApp {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "여기에 놓아서 파일 추가",
+                "여기에 놓아서 파일 또는 폴더 추가",
                 theme::font_bold(20.0),
                 palette.drop_overlay_border,
             );
@@ -1797,6 +2072,20 @@ impl BellRenamerApp {
         }
 
         let current_dialog = self.dialog;
+        let palette = AppPalette::for_mode(self.dark_mode);
+        let dark_mode = self.dark_mode;
+
+        // 모달 뒤 반투명 딤 배경 (배경 클릭 차단)
+        let screen_rect = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("modal_backdrop_area"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen_rect.min)
+            .interactable(true)
+            .show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(screen_rect.size(), egui::Sense::click());
+                ui.painter().rect_filled(rect, 0.0, palette.modal_backdrop);
+            });
+
         let title = match current_dialog {
             ActiveDialog::None => "",
             ActiveDialog::Replace => "문자열 바꾸기",
@@ -1813,20 +2102,32 @@ impl BellRenamerApp {
             ActiveDialog::AddExt => "확장자 추가",
             ActiveDialog::ChangeExt => "확장자 변경",
             ActiveDialog::DirectEdit => "직접 바꾸기",
+            ActiveDialog::FolderDropChoice => "폴더 추가 방식 선택",
             ActiveDialog::About => "BellRenamer 정보",
         };
 
         let mut open = true;
         let mut confirmed = false;
         let mut cancelled = false;
+        let mut drop_choice: Option<bool> = None; // Some(true) = 폴더 이름 변경, Some(false) = 폴더 내 파일 추가
+
+        let min_w = if current_dialog == ActiveDialog::FolderDropChoice {
+            490.0
+        } else {
+            360.0
+        };
 
         egui::Window::new(title)
+            .order(egui::Order::Foreground)
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.set_min_width(360.0);
+                ui.set_min_width(min_w);
+                if current_dialog == ActiveDialog::FolderDropChoice {
+                    ui.set_max_width(490.0);
+                }
                 ui.add_space(4.0);
 
                 match current_dialog {
@@ -2035,6 +2336,153 @@ impl BellRenamerApp {
                                 .desired_width(340.0),
                         );
                     }
+                    ActiveDialog::FolderDropChoice => {
+                        let count = self.pending_dropped_dirs.len();
+                        let hero_bg = ButtonTone::PathOp.palette(dark_mode).bg;
+                        let hero_border = ButtonTone::PathOp.palette(dark_mode).border;
+
+                        // 상단 안내 헤더
+                        ui.horizontal(|ui| {
+                            let (badge_rect, _) =
+                                ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
+                            ui.painter().circle(
+                                badge_rect.center(),
+                                22.0,
+                                hero_bg,
+                                egui::Stroke::new(1.2_f32, hero_border),
+                            );
+                            icons::paint_icon(
+                                ui.painter(),
+                                egui::Rect::from_center_size(
+                                    badge_rect.center(),
+                                    egui::vec2(24.0, 24.0),
+                                ),
+                                IconKind::Folder,
+                                palette.folder_icon,
+                            );
+                            ui.add_space(8.0);
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "폴더 {}개가 드래그되었습니다",
+                                        count
+                                    ))
+                                    .font(theme::font_bold(16.0))
+                                    .color(palette.header_text),
+                                );
+                                ui.add_space(2.0);
+                                ui.label(
+                                    egui::RichText::new(
+                                        "폴더 자체의 이름을 바꿀지, 폴더 안의 파일들을 추가할지 선택하세요.",
+                                    )
+                                    .font(theme::font_regular(12.0))
+                                    .color(palette.text_muted),
+                                );
+                            });
+                        });
+
+                        ui.add_space(10.0);
+
+                        // 드래그된 폴더 목록 미리보기 카드
+                        let content_w = 490.0_f32;
+                        let list_frame = egui::Frame::none()
+                            .rounding(egui::Rounding::same(8.0))
+                            .fill(palette.row_odd_bg)
+                            .stroke(egui::Stroke::new(1.0_f32, palette.table_border))
+                            .inner_margin(egui::Margin::symmetric(10.0, 8.0));
+                        list_frame.show(ui, |ui| {
+                            ui.set_width(content_w - 22.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt("folder_drop_preview_scroll")
+                                .max_height(112.0)
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    for (i, dir) in self.pending_dropped_dirs.iter().enumerate() {
+                                        let name = dir
+                                            .file_name()
+                                            .and_then(|n| n.to_str())
+                                            .unwrap_or("")
+                                            .to_string();
+                                        let parent = dir
+                                            .parent()
+                                            .map(|p| p.to_string_lossy().into_owned())
+                                            .unwrap_or_default();
+
+                                        ui.horizontal(|ui| {
+                                            let (ic_rect, _) = ui.allocate_exact_size(
+                                                egui::vec2(16.0, 16.0),
+                                                egui::Sense::hover(),
+                                            );
+                                            icons::paint_icon(
+                                                ui.painter(),
+                                                egui::Rect::from_center_size(
+                                                    ic_rect.center(),
+                                                    egui::vec2(14.0, 14.0),
+                                                ),
+                                                IconKind::Folder,
+                                                palette.folder_icon,
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(name)
+                                                    .font(theme::font_bold(12.5))
+                                                    .color(palette.text_normal),
+                                            );
+                                            if !parent.is_empty() {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(parent)
+                                                            .font(theme::font_regular(11.0))
+                                                            .color(palette.text_muted),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                            }
+                                        });
+                                        if i + 1 < self.pending_dropped_dirs.len() {
+                                            ui.add_space(4.0);
+                                        }
+                                    }
+                                });
+                        });
+
+                        ui.add_space(8.0);
+                        ui.checkbox(
+                            &mut self.include_subfolders,
+                            "하위 폴더 안의 파일도 모두 포함 (폴더 내 파일 추가 시 적용)",
+                        );
+
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            let card_w = (content_w - 10.0) * 0.5;
+                            if Self::render_choice_card(
+                                ui,
+                                "폴더 이름 변경 (Y)",
+                                "드래그한 폴더 자체를 목록에 추가",
+                                IconKind::Folder,
+                                ButtonTone::PathOp,
+                                dark_mode,
+                                egui::vec2(card_w, 68.0),
+                            )
+                            .clicked()
+                            {
+                                drop_choice = Some(true);
+                            }
+                            if Self::render_choice_card(
+                                ui,
+                                "폴더 내 파일 추가 (N)",
+                                "폴더 안의 파일들을 목록에 추가",
+                                IconKind::AddFiles,
+                                ButtonTone::TextEdit,
+                                dark_mode,
+                                egui::vec2(card_w, 68.0),
+                            )
+                            .clicked()
+                            {
+                                drop_choice = Some(false);
+                            }
+                        });
+                    }
                     ActiveDialog::About => {
                         let icon_tex = self.ensure_icon_texture(ctx);
                         let palette = AppPalette::for_mode(self.dark_mode);
@@ -2043,7 +2491,7 @@ impl BellRenamerApp {
                             ui.image((icon_tex, egui::vec2(56.0, 56.0)));
                             ui.add_space(8.0);
                             ui.label(
-                                egui::RichText::new("BellRenamer v0.4.1")
+                                egui::RichText::new("BellRenamer v0.4.2")
                                     .font(theme::font_bold(20.0))
                                     .color(palette.brand_text),
                             );
@@ -2072,10 +2520,23 @@ impl BellRenamerApp {
                 ui.add_space(12.0);
                 ui.separator();
                 ui.add_space(6.0);
-                let dark_mode = self.dark_mode;
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if current_dialog == ActiveDialog::About {
+                        if current_dialog == ActiveDialog::FolderDropChoice {
+                            if Self::render_styled_button(
+                                ui,
+                                "취소 (Esc)",
+                                None,
+                                ButtonTone::Neutral,
+                                dark_mode,
+                                egui::vec2(96.0, 32.0),
+                                false,
+                            )
+                            .clicked()
+                            {
+                                cancelled = true;
+                            }
+                        } else if current_dialog == ActiveDialog::About {
                             if Self::render_styled_button(
                                 ui,
                                 "닫기",
@@ -2121,7 +2582,13 @@ impl BellRenamerApp {
                 });
             });
 
-        if confirmed {
+        if let Some(as_dirs) = drop_choice {
+            if as_dirs {
+                self.exec_folder_drop_as_dirs();
+            } else {
+                self.exec_folder_drop_as_files();
+            }
+        } else if confirmed {
             match current_dialog {
                 ActiveDialog::Replace => self.exec_replace(),
                 ActiveDialog::MoveText => self.exec_move_text(),
@@ -2142,15 +2609,19 @@ impl BellRenamerApp {
                             if !self.direct_edit_text.trim().is_empty() {
                                 item.new_name = self.direct_edit_text.trim().to_string();
                                 self.status_msg =
-                                    "선택한 파일의 바꿀이름을 수정했습니다.".to_string();
+                                    "선택한 항목의 바꿀이름을 수정했습니다.".to_string();
                             }
                         }
                     }
                 }
-                ActiveDialog::About | ActiveDialog::None => {}
+                ActiveDialog::FolderDropChoice | ActiveDialog::About | ActiveDialog::None => {}
             }
             self.dialog = ActiveDialog::None;
         } else if !open || cancelled {
+            if current_dialog == ActiveDialog::FolderDropChoice {
+                self.pending_dropped_dirs.clear();
+                self.status_msg = "폴더 추가를 취소했습니다.".to_string();
+            }
             self.dialog = ActiveDialog::None;
         }
     }
@@ -2168,7 +2639,7 @@ impl eframe::App for BellRenamerApp {
         let dropped_files = ctx.input(|i| i.raw.dropped_files.clone());
         if !dropped_files.is_empty() {
             let paths: Vec<PathBuf> = dropped_files.into_iter().filter_map(|f| f.path).collect();
-            self.add_paths(paths);
+            self.handle_incoming_paths(paths);
         }
 
         // 상단 헤더 & 풀다운 메뉴바
@@ -2208,6 +2679,10 @@ impl eframe::App for BellRenamerApp {
                                 .clicked()
                             {
                                 self.open_add_files_dialog();
+                                ui.close_menu();
+                            }
+                            if ui.button("경로목록에 폴더 추가하기").clicked() {
+                                self.open_add_folders_dialog();
                                 ui.close_menu();
                             }
                             ui.separator();
@@ -2457,6 +2932,18 @@ impl eframe::App for BellRenamerApp {
 
         // 하단 상태바 + 시그니처 배지 ("Produced by Chun Jong-Un")
         let changed_count = self.items.iter().filter(|i| i.is_changed()).count();
+        let dir_count = self.items.iter().filter(|i| i.is_dir).count();
+        let file_count = self.items.len() - dir_count;
+        let count_label = if dir_count > 0 {
+            format!(
+                "총 {}개 (폴더 {} · 파일 {})",
+                self.items.len(),
+                dir_count,
+                file_count
+            )
+        } else {
+            format!("총 {}개", self.items.len())
+        };
         let bottom_frame = egui::Frame::none()
             .fill(palette.statusbar_bg)
             .inner_margin(egui::Margin::symmetric(12.0, 7.0));
@@ -2478,7 +2965,7 @@ impl eframe::App for BellRenamerApp {
                     ui.add_space(8.0);
                     Self::render_status_pill(
                         ui,
-                        &format!("총 {}개", self.items.len()),
+                        &count_label,
                         palette.pill_bg,
                         palette.pill_border,
                         palette.pill_text,

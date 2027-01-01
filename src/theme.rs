@@ -419,6 +419,10 @@ pub struct AppPalette {
     pub theme_toggle_border: Color32,
     pub theme_toggle_icon: Color32,
     pub theme_toggle_text: Color32,
+    // 폴더/파일 아이콘 및 모달 배경
+    pub folder_icon: Color32,
+    pub file_icon: Color32,
+    pub modal_backdrop: Color32,
 }
 
 impl AppPalette {
@@ -479,6 +483,9 @@ impl AppPalette {
                 theme_toggle_border: Color32::from_rgb(174, 188, 238),
                 theme_toggle_icon: Color32::from_rgb(67, 56, 202),
                 theme_toggle_text: Color32::from_rgb(44, 42, 118),
+                folder_icon: Color32::from_rgb(214, 140, 12),
+                file_icon: Color32::from_rgb(100, 116, 139),
+                modal_backdrop: Color32::from_rgba_unmultiplied(15, 23, 42, 85),
             }
         } else {
             Self {
@@ -536,6 +543,9 @@ impl AppPalette {
                 theme_toggle_border: Color32::from_rgb(198, 152, 48),
                 theme_toggle_icon: Color32::from_rgb(252, 204, 68),
                 theme_toggle_text: Color32::from_rgb(255, 238, 186),
+                folder_icon: Color32::from_rgb(251, 191, 36),
+                file_icon: Color32::from_rgb(148, 163, 184),
+                modal_backdrop: Color32::from_rgba_unmultiplied(0, 0, 0, 135),
             }
         }
     }

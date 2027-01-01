@@ -26,12 +26,14 @@ pub enum IconKind {
     ExtDelete,
     ExtAdd,
     ExtChange,
-    // 크롬 / 배지 / 빈 상태
+    // 크롬 / 배지 / 빈 상태 / 항목 유형
     AddFiles,
     Sun,
     Moon,
     BellSparkle,
     DropUpload,
+    Folder,
+    FileDoc,
 }
 
 pub fn paint_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32) {
@@ -416,6 +418,36 @@ pub fn paint_icon(painter: &Painter, rect: Rect, kind: IconKind, color: Color32)
                 vec![p(0.30, 0.38), p(0.50, 0.16), p(0.70, 0.38)],
                 Stroke::new(sw * 1.2, color),
             ));
+        }
+        IconKind::Folder => {
+            // 깔끔한 폴더 윤곽 아이콘
+            let folder = vec![
+                p(0.12, 0.24),
+                p(0.40, 0.24),
+                p(0.49, 0.35),
+                p(0.88, 0.35),
+                p(0.88, 0.80),
+                p(0.12, 0.80),
+            ];
+            painter.add(Shape::closed_line(folder, st));
+            painter.line_segment([p(0.12, 0.44), p(0.88, 0.44)], st_thin);
+        }
+        IconKind::FileDoc => {
+            // 접힌 모서리가 있는 문서 아이콘
+            let doc = vec![
+                p(0.20, 0.14),
+                p(0.58, 0.14),
+                p(0.80, 0.36),
+                p(0.80, 0.86),
+                p(0.20, 0.86),
+            ];
+            painter.add(Shape::closed_line(doc, st_thin));
+            painter.add(Shape::line(
+                vec![p(0.58, 0.14), p(0.58, 0.36), p(0.80, 0.36)],
+                st_thin,
+            ));
+            painter.line_segment([p(0.32, 0.54), p(0.68, 0.54)], st_thin);
+            painter.line_segment([p(0.32, 0.70), p(0.60, 0.70)], st_thin);
         }
     }
 }
