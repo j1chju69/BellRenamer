@@ -26,8 +26,8 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("BellRenamer")
             .with_icon(load_app_icon())
-            .with_inner_size([1080.0, 700.0])
-            .with_min_inner_size([840.0, 560.0]),
+            .with_inner_size([1120.0, 740.0])
+            .with_min_inner_size([860.0, 560.0]),
         ..Default::default()
     };
 
@@ -296,7 +296,7 @@ impl Default for BellRenamerApp {
             items: Vec::new(),
             selected_idx: None,
             sort_asc: true,
-            dark_mode: false,
+            dark_mode: true,
             status_msg: "파일을 추가하거나 창으로 드래그 앤 드롭하세요.".to_string(),
 
             show_full_path: true,
@@ -304,7 +304,7 @@ impl Default for BellRenamerApp {
             show_modified: false,
             show_created: false,
 
-            col_widths: [230.0, 230.0, 260.0, 95.0, 150.0, 150.0],
+            col_widths: [280.0, 280.0, 355.0, 95.0, 150.0, 150.0],
 
             dialog: ActiveDialog::None,
 
@@ -1247,54 +1247,70 @@ impl BellRenamerApp {
         resp
     }
 
-    fn render_section_header(
-        ui: &mut egui::Ui,
-        title: &str,
-        accent: egui::Color32,
-        palette: &AppPalette,
-    ) {
+    fn render_rail_section_header(ui: &mut egui::Ui, title: &str, palette: &AppPalette) {
         let width = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 20.0), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 17.0), egui::Sense::hover());
         let galley = ui.painter().layout_no_wrap(
             title.to_owned(),
-            theme::font_bold(11.0),
-            palette.section_text,
+            theme::font_bold(10.5),
+            palette.text_muted,
         );
-        let dot_r = 3.0;
-        let gap = 5.0;
-        let inner_w = dot_r * 2.0 + gap + galley.size().x;
-        let start_x = rect.center().x - inner_w * 0.5;
-        let cy = rect.center().y;
-
-        // 좌우 은은한 구분선
-        let line_stroke = egui::Stroke::new(1.0_f32, palette.section_rule);
-        if start_x - 6.0 > rect.left() + 2.0 {
-            ui.painter().line_segment(
-                [
-                    egui::pos2(rect.left() + 2.0, cy),
-                    egui::pos2(start_x - 6.0, cy),
-                ],
-                line_stroke,
-            );
-        }
-        let end_x = start_x + inner_w;
-        if end_x + 6.0 < rect.right() - 2.0 {
-            ui.painter().line_segment(
-                [
-                    egui::pos2(end_x + 6.0, cy),
-                    egui::pos2(rect.right() - 2.0, cy),
-                ],
-                line_stroke,
-            );
-        }
-
-        ui.painter()
-            .circle_filled(egui::pos2(start_x + dot_r, cy), dot_r, accent);
         ui.painter().galley(
-            egui::pos2(start_x + dot_r * 2.0 + gap, cy - galley.size().y * 0.5),
+            egui::pos2(rect.left() + 10.0, rect.center().y - galley.size().y * 0.5 + 1.0),
             galley,
-            palette.section_text,
+            palette.text_muted,
         );
+    }
+
+    fn render_rail_button(
+        ui: &mut egui::Ui,
+        label: &str,
+        icon: IconKind,
+        palette: &AppPalette,
+    ) -> egui::Response {
+        let width = ui.available_width();
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 23.0), egui::Sense::click());
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+
+        if ui.is_rect_visible(rect) {
+            let is_pressed = resp.is_pointer_button_down_on();
+            let is_hovered = resp.hovered();
+            if is_pressed {
+                ui.painter()
+                    .rect_filled(rect, egui::Rounding::same(6.0), palette.rail_active_bg);
+            } else if is_hovered {
+                ui.painter()
+                    .rect_filled(rect, egui::Rounding::same(6.0), palette.rail_hover_bg);
+            }
+
+            let fg = if is_hovered || is_pressed {
+                palette.rail_text_hover
+            } else {
+                palette.rail_text
+            };
+            let ic = if is_hovered || is_pressed {
+                palette.accent
+            } else {
+                palette.rail_icon
+            };
+
+            let icon_rect = egui::Rect::from_center_size(
+                egui::pos2(rect.left() + 17.0, rect.center().y),
+                egui::vec2(14.0, 14.0),
+            );
+            icons::paint_icon(ui.painter(), icon_rect, icon, ic);
+
+            let galley = ui
+                .painter()
+                .layout_no_wrap(label.to_owned(), theme::font_regular(12.5), fg);
+            ui.painter().galley(
+                egui::pos2(rect.left() + 32.0, rect.center().y - galley.size().y * 0.5),
+                galley,
+                fg,
+            );
+        }
+
+        resp
     }
 
     fn render_signature_badge(ui: &mut egui::Ui, palette: &AppPalette, large: bool) {
@@ -1789,7 +1805,7 @@ impl BellRenamerApp {
                                                 ui,
                                                 "파일 선택하기",
                                                 Some(IconKind::AddFiles),
-                                                ButtonTone::AccentBlue,
+                                                ButtonTone::PrimaryApply,
                                                 dark_mode,
                                                 egui::vec2(146.0, 36.0),
                                                 true,
@@ -2491,7 +2507,7 @@ impl BellRenamerApp {
                             ui.image((icon_tex, egui::vec2(56.0, 56.0)));
                             ui.add_space(8.0);
                             ui.label(
-                                egui::RichText::new("BellRenamer v0.4.2")
+                                egui::RichText::new("BellRenamer v0.4.3")
                                     .font(theme::font_bold(20.0))
                                     .color(palette.brand_text),
                             );
@@ -2541,7 +2557,7 @@ impl BellRenamerApp {
                                 ui,
                                 "닫기",
                                 None,
-                                ButtonTone::AccentBlue,
+                                ButtonTone::PrimaryApply,
                                 dark_mode,
                                 egui::vec2(84.0, 32.0),
                                 true,
@@ -2568,7 +2584,7 @@ impl BellRenamerApp {
                                 ui,
                                 "확인",
                                 Some(IconKind::Apply),
-                                ButtonTone::AccentBlue,
+                                ButtonTone::PrimaryApply,
                                 dark_mode,
                                 egui::vec2(88.0, 32.0),
                                 true,
@@ -2904,12 +2920,40 @@ impl eframe::App for BellRenamerApp {
                         ui.add_space(6.0);
                         if Self::render_styled_button(
                             ui,
+                            "변경 적용",
+                            Some(IconKind::Apply),
+                            ButtonTone::PrimaryApply,
+                            dark_mode,
+                            egui::vec2(96.0, 28.0),
+                            true,
+                        )
+                        .clicked()
+                        {
+                            self.apply_actual_rename();
+                        }
+                        ui.add_space(4.0);
+                        if Self::render_styled_button(
+                            ui,
+                            "변경 취소",
+                            Some(IconKind::Undo),
+                            ButtonTone::UndoCancel,
+                            dark_mode,
+                            egui::vec2(92.0, 28.0),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            self.revert_names();
+                        }
+                        ui.add_space(4.0);
+                        if Self::render_styled_button(
+                            ui,
                             "파일 추가",
                             Some(IconKind::AddFiles),
-                            ButtonTone::AccentBlue,
+                            ButtonTone::Neutral,
                             dark_mode,
-                            egui::vec2(98.0, 28.0),
-                            true,
+                            egui::vec2(92.0, 28.0),
+                            false,
                         )
                         .clicked()
                         {
@@ -2996,376 +3040,190 @@ impl eframe::App for BellRenamerApp {
             egui::Stroke::new(1.0_f32, palette.statusbar_border),
         );
 
-        let side_btn_size = egui::vec2(122.0, 34.0);
-        let cta_btn_size = egui::vec2(122.0, 40.0);
-
-        // 좌측 기능 버튼 패널
+        // 좌측 통합 도구 레일 (Obsidian Mono 단일 사이드바)
         let left_frame = egui::Frame::none()
             .fill(palette.side_panel_bg)
-            .inner_margin(egui::Margin::symmetric(8.0, 10.0))
+            .inner_margin(egui::Margin::symmetric(8.0, 5.0))
             .stroke(egui::Stroke::new(1.0_f32, palette.side_panel_border));
         egui::SidePanel::left("left_buttons_panel")
             .resizable(false)
-            .exact_width(138.0)
+            .exact_width(186.0)
             .frame(left_frame)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("left_panel_scroll")
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 5.0;
-                        if Self::render_styled_button(
-                            ui,
-                            "변경 적용",
-                            Some(IconKind::Apply),
-                            ButtonTone::PrimaryApply,
-                            dark_mode,
-                            cta_btn_size,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            self.apply_actual_rename();
-                        }
+                        ui.spacing_mut().item_spacing.y = 1.0;
 
-                        ui.add_space(6.0);
-                        Self::render_section_header(
-                            ui,
-                            "문자열 편집",
-                            ButtonTone::TextEdit.accent_color(dark_mode),
-                            &palette,
-                        );
-                        if Self::render_styled_button(
-                            ui,
-                            "문자열 바꾸기",
-                            Some(IconKind::Replace),
-                            ButtonTone::TextEdit,
-                            dark_mode,
-                            side_btn_size,
-                            false,
-                        )
-                        .clicked()
+                        Self::render_rail_section_header(ui, "문자열 편집", &palette);
+                        if Self::render_rail_button(ui, "문자열 바꾸기", IconKind::Replace, &palette)
+                            .clicked()
                         {
                             self.dialog = ActiveDialog::Replace;
                         }
-                        if Self::render_styled_button(
-                            ui,
-                            "문자열 이동",
-                            Some(IconKind::MoveText),
-                            ButtonTone::TextEdit,
-                            dark_mode,
-                            side_btn_size,
-                            false,
-                        )
-                        .clicked()
+                        if Self::render_rail_button(ui, "문자열 이동", IconKind::MoveText, &palette)
+                            .clicked()
                         {
                             self.dialog = ActiveDialog::MoveText;
                         }
-                        if Self::render_styled_button(
+                        if Self::render_rail_button(
                             ui,
                             "앞이름 붙이기",
-                            Some(IconKind::AddPrefix),
-                            ButtonTone::TextEdit,
-                            dark_mode,
-                            side_btn_size,
-                            false,
+                            IconKind::AddPrefix,
+                            &palette,
                         )
                         .clicked()
                         {
                             self.dialog = ActiveDialog::AddPrefix;
                         }
-                        if Self::render_styled_button(
+                        if Self::render_rail_button(
                             ui,
                             "뒷이름 붙이기",
-                            Some(IconKind::AddSuffix),
-                            ButtonTone::TextEdit,
-                            dark_mode,
-                            side_btn_size,
-                            false,
+                            IconKind::AddSuffix,
+                            &palette,
                         )
                         .clicked()
                         {
                             self.dialog = ActiveDialog::AddSuffix;
                         }
-                        if Self::render_styled_button(
-                            ui,
-                            "위치에 삽입",
-                            Some(IconKind::InsertAt),
-                            ButtonTone::TextEdit,
-                            dark_mode,
-                            side_btn_size,
-                            false,
-                        )
-                        .clicked()
+                        if Self::render_rail_button(ui, "위치에 삽입", IconKind::InsertAt, &palette)
+                            .clicked()
                         {
                             self.dialog = ActiveDialog::InsertAt;
                         }
 
-                        ui.add_space(6.0);
-                        Self::render_section_header(
-                            ui,
-                            "삭제",
-                            ButtonTone::DeleteOp.accent_color(dark_mode),
-                            &palette,
-                        );
-                        if Self::render_styled_button(
-                            ui,
-                            "이름 지우기",
-                            Some(IconKind::ClearName),
-                            ButtonTone::DeleteOp,
-                            dark_mode,
-                            side_btn_size,
-                            false,
-                        )
-                        .clicked()
+                        ui.add_space(2.0);
+                        Self::render_rail_section_header(ui, "삭제", &palette);
+                        if Self::render_rail_button(ui, "이름 지우기", IconKind::ClearName, &palette)
+                            .clicked()
                         {
                             self.op_clear_names();
                         }
-                        if Self::render_styled_button(
-                            ui,
-                            "위치 지우기",
-                            Some(IconKind::DeletePos),
-                            ButtonTone::DeleteOp,
-                            dark_mode,
-                            side_btn_size,
-                            false,
-                        )
-                        .clicked()
+                        if Self::render_rail_button(ui, "위치 지우기", IconKind::DeletePos, &palette)
+                            .clicked()
                         {
                             self.dialog = ActiveDialog::DeletePos;
                         }
-                        if Self::render_styled_button(
+                        if Self::render_rail_button(
                             ui,
                             "묶인곳 지우기",
-                            Some(IconKind::DeleteEnclosed),
-                            ButtonTone::DeleteOp,
-                            dark_mode,
-                            side_btn_size,
-                            false,
+                            IconKind::DeleteEnclosed,
+                            &palette,
                         )
                         .clicked()
                         {
                             self.dialog = ActiveDialog::DeleteEnclosed;
                         }
 
-                        ui.add_space(6.0);
-                        Self::render_section_header(
-                            ui,
-                            "숫자 · 번호",
-                            ButtonTone::NumberOp.accent_color(dark_mode),
-                            &palette,
-                        );
-                        if Self::render_styled_button(
+                        ui.add_space(2.0);
+                        Self::render_rail_section_header(ui, "숫자 · 번호", &palette);
+                        if Self::render_rail_button(
                             ui,
                             "숫자만 남기기",
-                            Some(IconKind::NumbersOnly),
-                            ButtonTone::NumberOp,
-                            dark_mode,
-                            side_btn_size,
-                            false,
+                            IconKind::NumbersOnly,
+                            &palette,
                         )
                         .clicked()
                         {
                             self.op_keep_numbers_only();
                         }
-                        if Self::render_styled_button(
+                        if Self::render_rail_button(
                             ui,
                             "자리수 맞추기",
-                            Some(IconKind::PadDigits),
-                            ButtonTone::NumberOp,
-                            dark_mode,
-                            side_btn_size,
-                            false,
+                            IconKind::PadDigits,
+                            &palette,
                         )
                         .clicked()
                         {
                             self.dialog = ActiveDialog::PadDigits;
                         }
-                        if Self::render_styled_button(
-                            ui,
-                            "번호 붙이기",
-                            Some(IconKind::Numbering),
-                            ButtonTone::NumberOp,
-                            dark_mode,
-                            side_btn_size,
-                            false,
-                        )
-                        .clicked()
+                        if Self::render_rail_button(ui, "번호 붙이기", IconKind::Numbering, &palette)
+                            .clicked()
                         {
                             self.dialog = ActiveDialog::Numbering;
                         }
+
                         ui.add_space(4.0);
-                    });
-            });
-
-        // 우측 기능 버튼 패널
-        let right_frame = egui::Frame::none()
-            .fill(palette.side_panel_bg)
-            .inner_margin(egui::Margin::symmetric(8.0, 10.0))
-            .stroke(egui::Stroke::new(1.0_f32, palette.side_panel_border));
-        egui::SidePanel::right("right_buttons_panel")
-            .resizable(false)
-            .exact_width(138.0)
-            .frame(right_frame)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("right_panel_scroll")
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 5.0;
-                        if Self::render_styled_button(
-                            ui,
-                            "변경 취소",
-                            Some(IconKind::Undo),
-                            ButtonTone::UndoCancel,
-                            dark_mode,
-                            cta_btn_size,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            self.revert_names();
-                        }
-
-                        ui.add_space(6.0);
-                        Self::render_section_header(
-                            ui,
-                            "목록 관리",
-                            ButtonTone::ListManage.accent_color(dark_mode),
-                            &palette,
+                        let (rule_rect, _) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 1.0),
+                            egui::Sense::hover(),
                         );
-                        if Self::render_styled_button(
-                            ui,
-                            "목록 지우기",
-                            Some(IconKind::ClearList),
-                            ButtonTone::ListManage,
-                            dark_mode,
-                            side_btn_size,
-                            false,
-                        )
-                        .clicked()
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(rule_rect.left() + 6.0, rule_rect.center().y),
+                                egui::pos2(rule_rect.right() - 6.0, rule_rect.center().y),
+                            ],
+                            egui::Stroke::new(1.0_f32, palette.section_rule),
+                        );
+                        ui.add_space(2.0);
+
+                        Self::render_rail_section_header(ui, "목록 관리", &palette);
+                        if Self::render_rail_button(ui, "목록 지우기", IconKind::ClearList, &palette)
+                            .clicked()
                         {
                             self.clear_list();
                         }
-                        if Self::render_styled_button(
+                        if Self::render_rail_button(
                             ui,
                             "직접 바꾸기",
-                            Some(IconKind::DirectEdit),
-                            ButtonTone::ListManage,
-                            dark_mode,
-                            side_btn_size,
-                            false,
+                            IconKind::DirectEdit,
+                            &palette,
                         )
                         .clicked()
                         {
                             self.open_direct_edit();
                         }
-                        if Self::render_styled_button(
-                            ui,
-                            "목록 정렬",
-                            Some(IconKind::SortList),
-                            ButtonTone::ListManage,
-                            dark_mode,
-                            side_btn_size,
-                            false,
-                        )
-                        .clicked()
+                        if Self::render_rail_button(ui, "목록 정렬", IconKind::SortList, &palette)
+                            .clicked()
                         {
                             self.sort_list();
                         }
 
-                        ui.add_space(6.0);
-                        Self::render_section_header(
-                            ui,
-                            "경로 · 폴더",
-                            ButtonTone::PathOp.accent_color(dark_mode),
-                            &palette,
-                        );
-                        if Self::render_styled_button(
+                        ui.add_space(2.0);
+                        Self::render_rail_section_header(ui, "경로 · 폴더", &palette);
+                        if Self::render_rail_button(
                             ui,
                             "경로명 앞에",
-                            Some(IconKind::FolderFront),
-                            ButtonTone::PathOp,
-                            dark_mode,
-                            side_btn_size,
-                            false,
+                            IconKind::FolderFront,
+                            &palette,
                         )
                         .clicked()
                         {
                             self.dialog = ActiveDialog::FolderNameFront;
                         }
-                        if Self::render_styled_button(
+                        if Self::render_rail_button(
                             ui,
                             "경로명 뒤에",
-                            Some(IconKind::FolderBack),
-                            ButtonTone::PathOp,
-                            dark_mode,
-                            side_btn_size,
-                            false,
+                            IconKind::FolderBack,
+                            &palette,
                         )
                         .clicked()
                         {
                             self.dialog = ActiveDialog::FolderNameBack;
                         }
-                        if Self::render_styled_button(
-                            ui,
-                            "경로 통일",
-                            Some(IconKind::UnifyPath),
-                            ButtonTone::PathOp,
-                            dark_mode,
-                            side_btn_size,
-                            false,
-                        )
-                        .clicked()
+                        if Self::render_rail_button(ui, "경로 통일", IconKind::UnifyPath, &palette)
+                            .clicked()
                         {
                             self.op_unify_path();
                         }
 
-                        ui.add_space(6.0);
-                        Self::render_section_header(
-                            ui,
-                            "확장자",
-                            ButtonTone::ExtOp.accent_color(dark_mode),
-                            &palette,
-                        );
-                        if Self::render_styled_button(
-                            ui,
-                            "확장자 삭제",
-                            Some(IconKind::ExtDelete),
-                            ButtonTone::ExtOp,
-                            dark_mode,
-                            side_btn_size,
-                            false,
-                        )
-                        .clicked()
+                        ui.add_space(2.0);
+                        Self::render_rail_section_header(ui, "확장자", &palette);
+                        if Self::render_rail_button(ui, "확장자 삭제", IconKind::ExtDelete, &palette)
+                            .clicked()
                         {
                             self.op_remove_extension();
                         }
-                        if Self::render_styled_button(
-                            ui,
-                            "확장자 추가",
-                            Some(IconKind::ExtAdd),
-                            ButtonTone::ExtOp,
-                            dark_mode,
-                            side_btn_size,
-                            false,
-                        )
-                        .clicked()
+                        if Self::render_rail_button(ui, "확장자 추가", IconKind::ExtAdd, &palette)
+                            .clicked()
                         {
                             self.dialog = ActiveDialog::AddExt;
                         }
-                        if Self::render_styled_button(
-                            ui,
-                            "확장자 변경",
-                            Some(IconKind::ExtChange),
-                            ButtonTone::ExtOp,
-                            dark_mode,
-                            side_btn_size,
-                            false,
-                        )
-                        .clicked()
+                        if Self::render_rail_button(ui, "확장자 변경", IconKind::ExtChange, &palette)
+                            .clicked()
                         {
                             self.dialog = ActiveDialog::ChangeExt;
                         }
-                        ui.add_space(4.0);
                     });
             });
 

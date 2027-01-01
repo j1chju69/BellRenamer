@@ -9,14 +9,14 @@ Windows multi-feature batch file renamer built with **Rust** (`eframe` / `egui` 
 
 ## 미리보기 (Screenshots)
 
-### 라이트 모드 (Light Mode)
-![BellRenamer Light Mode](docs/preview_light.png)
-
-### 다크 모드 (Dark Mode)
+### 다크 모드 · 기본 (Obsidian Mono)
 ![BellRenamer Dark Mode](docs/preview_dark.png)
 
 ### 폴더 드래그 앤 드롭 선택 모달 (Folder Drop Choice)
-![BellRenamer Folder Drop Modal](docs/folder_drop_dialog_light.png)
+![BellRenamer Folder Drop Modal](docs/folder_drop_dialog_dark.png)
+
+### 라이트 모드 (Warm-Paper Mono)
+![BellRenamer Light Mode](docs/preview_light.png)
 
 ## 주요 기능 (Features)
 
@@ -27,7 +27,7 @@ Windows multi-feature batch file renamer built with **Rust** (`eframe` / `egui` 
 - **경로 · 폴더**: 폴더명을 파일명 앞/뒤에 붙이기, 전체 경로 통일
 - **확장자 관리**: 확장자 삭제, 추가, 변경
 - **목록 관리 및 편의 기능**: 직접 바꾸기(더블클릭 지원), 오름차순/내림차순 정렬, 순서 이동, 열 너비 드래그 조절, 변경 취소(원래대로)
-- **컬러 UI 및 테마**: 라이트 / 다크 컬러 테마, 기능별 커스텀 벡터 아이콘(`egui::Painter`), 정중앙 정렬 버튼
+- **미니멀 다크모드 UI (Obsidian Mono)**: 다크모드를 기본으로 채택하고, 좌측 단일 통합 도구 레일(20개 기능 한눈에 노출) + 상단 액션바(`파일 추가`, `변경 취소`, `변경 적용`) + 모노크롬/브래스 골드 단일 포인트 팔레트 적용 (상단 토글로 라이트 모드 전환 지원)
 
 ## 빌드 방법 (Build)
 
@@ -47,4 +47,4 @@ cargo build --release
 
 ## Credit
 
-**Produced by Chun Jong-Un** (v0.4.2)
+**Produced by Chun Jong-Un** (v0.4.3)
