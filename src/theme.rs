@@ -21,20 +21,46 @@ pub fn font_signature(size: f32) -> FontId {
 pub fn setup_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
 
-    let malgun_loaded = if let Ok(data) = fs::read("C:\\Windows\\Fonts\\malgun.ttf") {
+    let base_candidates = [
+        ("malgun", "C:\\Windows\\Fonts\\malgun.ttf"),
+        ("segoeui", "C:\\Windows\\Fonts\\segoeui.ttf"),
+    ];
+    let mut base_font_name: Option<String> = None;
+    for (name, path) in base_candidates {
+        if let Ok(data) = fs::read(path) {
+            fonts
+                .font_data
+                .insert(name.to_owned(), FontData::from_owned(data));
+            fonts
+                .families
+                .entry(FontFamily::Proportional)
+                .or_default()
+                .insert(0, name.to_owned());
+            fonts
+                .families
+                .entry(FontFamily::Monospace)
+                .or_default()
+                .insert(0, name.to_owned());
+            base_font_name = Some(name.to_owned());
+            break;
+        }
+    }
+
+    // eframe 내장 default_fonts 비활성화 시 기호(×, · 등) 누락 방지용 런타임 심볼 폴백
+    let sym_loaded = if let Ok(data) = fs::read("C:\\Windows\\Fonts\\seguisym.ttf") {
         fonts
             .font_data
-            .insert("malgun".to_owned(), FontData::from_owned(data));
+            .insert("seguisym".to_owned(), FontData::from_owned(data));
         fonts
             .families
             .entry(FontFamily::Proportional)
             .or_default()
-            .insert(0, "malgun".to_owned());
+            .push("seguisym".to_owned());
         fonts
             .families
             .entry(FontFamily::Monospace)
             .or_default()
-            .insert(0, "malgun".to_owned());
+            .push("seguisym".to_owned());
         true
     } else {
         false
@@ -56,8 +82,11 @@ pub fn setup_fonts(ctx: &egui::Context) {
             .insert("malgunbd".to_owned(), FontData::from_owned(data));
         bold_entry.push("malgunbd".to_owned());
     }
-    if malgun_loaded {
-        bold_entry.push("malgun".to_owned());
+    if let Some(ref base) = base_font_name {
+        bold_entry.push(base.clone());
+    }
+    if sym_loaded && !bold_entry.iter().any(|f| f == "seguisym") {
+        bold_entry.push("seguisym".to_owned());
     }
     for f in &default_prop {
         if !bold_entry.contains(f) {
@@ -85,8 +114,8 @@ pub fn setup_fonts(ctx: &egui::Context) {
     if fonts.font_data.contains_key("malgunbd") {
         sig_entry.push("malgunbd".to_owned());
     }
-    if malgun_loaded {
-        sig_entry.push("malgun".to_owned());
+    if let Some(ref base) = base_font_name {
+        sig_entry.push(base.clone());
     }
     for f in &default_prop {
         if !sig_entry.contains(f) {
